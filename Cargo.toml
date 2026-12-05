@@ -106,12 +106,21 @@ duckdb = { version = "1.20000.0", features = ["loadable-extension", "vtab"] }
 # FFI is concentrated in src/ffi_table.rs + src/source.rs.
 libduckdb-sys = { version = "1.20000.0", features = ["loadable-extension"] }
 
-[dev-dependencies]
 # In-process E2E host: LOAD the built .duckdb_extension into a bundled DuckDB.
 # `bundled` compiles DuckDB from source and statically links it — dev/test only,
 # NEVER on the shipped extension (that stays loadable, resolving the host's C API).
 # libduckdb-sys' loadable vs bundled builds can't share target/, so CI builds the
 # loadable artifact + freezes it, THEN runs the bundled-host e2e (one rebuild).
+#
+# Native targets only. Cargo gives EXAMPLES their dev-dependencies, and the wasm
+# artifact IS an example (`cargo build --example laterite_ags4`), so an
+# unconditional dev-dep turns `bundled` on in the shipped wasm build. Since
+# libduckdb-sys 1.20000.1, `bundled` also keeps a `#[used]` reference to
+# `duckdb_register_static_extensions`, which drags DuckDB's non-PIC C++ into the
+# emcc SIDE_MODULE link (wasm-ld: "relocation R_WASM_MEMORY_ADDR_SLEB ...;
+# recompile with -fPIC"). Resolver 2 ignores the features of a target-specific
+# dependency when building another target, so wasm never sees `bundled`.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 duckdb = { version = "1.20000.0", features = ["bundled"] }
 
 # Release profile mirrors the community-extension build (small, fast cdylib).
