@@ -11,6 +11,12 @@ DESCRIBEs every function, and fails on any list that differs, name or order.
 A function whose columns depend on its input (read_ags, read_ags_text) states no
 list; it is printed as skipped on every run, never silently dropped.
 
+The csv must also name every optional argument functions.json lists for a
+function (its `named_params`, held to the source by tests/functions_manifest.rs),
+as `name :=` in the comment or the example: the community page is the only place
+most users learn an option exists, so an option added without a word there
+fails here.
+
 Usage: scripts/check_function_docs.py --extension build/debug/laterite_ags4.duckdb_extension
 """
 
@@ -70,7 +76,16 @@ def main() -> int:
     problems: list[str] = []
     checked: list[str] = []
     skipped: list[str] = []
+    n_named = 0
     for name in sorted(manifest):
+        if name in rows:
+            row = rows[name]
+            for param in manifest[name]["named_params"]:
+                n_named += 1
+                if f"{param} :=" not in row["comment"] + row["example"]:
+                    problems.append(
+                        f"{name}: function_descriptions.csv never names its `{param} :=` argument"
+                    )
         if name not in CALLS:
             problems.append(f"{name}: not enrolled in CALLS — add how to call it")
             continue
@@ -111,7 +126,8 @@ def main() -> int:
     print(
         f"{verdict}: function docs — {len(checked)} functions checked against DESCRIBE in both "
         f"functions.json and function_descriptions.csv, {len(skipped)} skipped with input-dependent "
-        f"columns ({', '.join(skipped)}), {len(problems)} differences"
+        f"columns ({', '.join(skipped)}), {n_named} named params checked in the csv, "
+        f"{len(problems)} differences"
     )
     return 1 if problems else 0
 
