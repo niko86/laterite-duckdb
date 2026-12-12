@@ -7,14 +7,14 @@
     {
       "name": "read_ags",
       "params": ["path", "group"],
-      "named_params": ["encoding"],
+      "named_params": ["encoding", "xn", "u"],
       "category": "read",
-      "returns": "one group as a typed table — _id, _parent_id, then one column per heading (typed from the file's TYPE row; DT columns also follow the UNIT). Reads local / http(s):// / s3://."
+      "returns": "one group as a typed table — _id, _parent_id, then one column per heading (typed from the file's TYPE row; DT columns also follow the UNIT; xn := 'numeric' / u := 'numeric' read XN / U columns as DOUBLE). Reads local / http(s):// / s3://."
     },
     {
       "name": "read_ags_text",
       "params": ["content", "group"],
-      "named_params": [],
+      "named_params": ["xn", "u"],
       "category": "read",
       "returns": "the same typed table, from an inline AGS4 string (no filesystem)."
     },

@@ -14,6 +14,9 @@
 //!   decodes non-UTF-8 source bytes before the UTF-8-only core codec.
 //! - `read_ags_text(content, group)` takes the AGS4 text inline as a VARCHAR
 //!   (already-decoded UTF-8) — no VFS, no `encoding` param.
+//! - Both take `xn :=` / `u :=` (`'string'`, the default, or `'numeric'`): a
+//!   column whose TYPE cell is `XN` (or `U`) reads as DOUBLE, through the
+//!   engine's shared `ReadTyping` (niko86/laterite#1255).
 //!
 //! A group only the file's own `DICT` declares binds like any other — columns
 //! typed from its TYPE row — and since niko86/laterite#815 its
@@ -31,6 +34,7 @@ use laterite_ags4_core::ags4_codec::{AgsGroup, ParsedAgs4, read_ags4_bytes};
 use laterite_ags4_core::effective_dict::{FileDict, file_dict_of};
 use laterite_ags4_core::keychain;
 use laterite_ags4_core::registry::registry;
+use laterite_ags4_types::ReadTyping;
 use libduckdb_sys as ffi;
 
 use super::ffi_table::{Bind, Cell, ColType, register_table};
@@ -72,15 +76,27 @@ fn intern(name: &str) -> &'static str {
     leaked
 }
 
-/// Register `read_ags(path, group [, encoding := …])` — the VFS path reader
-/// (local / `http(s)://` / `s3://`).
+/// The read's `xn :=` / `u :=` typing. The engine parses the names and words
+/// the refusal, so every surface accepts the same two and says the same thing;
+/// a blank value is the default, as it is for every named param here.
+fn read_typing(bind: &Bind, function: &str) -> Result<ReadTyping, String> {
+    ReadTyping::from_names(
+        bind.named_str("xn").as_deref(),
+        bind.named_str("u").as_deref(),
+    )
+    .map_err(|e| format!("{function}: {e}"))
+}
+
+/// Register `read_ags(path, group [, encoding := …] [, xn := …] [, u := …])` —
+/// the VFS path reader (local / `http(s)://` / `s3://`).
 pub fn register(con: ffi::duckdb_connection) -> Result<(), Box<dyn std::error::Error>> {
-    register_table(con, "read_ags", 2, &["encoding"], |bind: &Bind| {
+    register_table(con, "read_ags", 2, &["encoding", "xn", "u"], |bind| {
         let path = bind.param_str(0)?;
         let group = bind.param_str(1)?.trim().to_uppercase();
         // Optional `encoding` named param: default UTF-8; a WHATWG label decodes
         // non-UTF-8 source bytes before the UTF-8-only core codec.
         let encoding = super::source::resolve_encoding(bind.named_str("encoding").as_deref())?;
+        let typing = read_typing(bind, "read_ags")?;
 
         // SAFETY: the producer runs during bind, so the raw bind info is live and
         // its client context (the VFS) is valid for this call.
@@ -94,26 +110,28 @@ pub fn register(con: ffi::duckdb_connection) -> Result<(), Box<dyn std::error::E
         if encoding == encoding_rs::UTF_8
             && let Some((ags, binding)) = super::cert::sliced_group(&vfs, &path, &group)
         {
-            return build_table(&ags, &group, &binding);
+            return build_table(&ags, &group, &binding, typing);
         }
         let parsed = read_parsed_with_encoding(&vfs, &path, encoding)?;
         let ags = resolve_group(&parsed, &group)?;
         let binding = binding_for(&parsed, &group)?;
-        build_table(ags, &group, &binding)
+        build_table(ags, &group, &binding, typing)
     })
 }
 
-/// Register `read_ags_text(content, group)` — the inline-text variant (no VFS,
-/// no encoding: `content` is already a UTF-8 String).
+/// Register `read_ags_text(content, group [, xn := …] [, u := …])` — the
+/// inline-text variant (no VFS, no encoding: `content` is already a UTF-8
+/// String).
 pub fn register_text(con: ffi::duckdb_connection) -> Result<(), Box<dyn std::error::Error>> {
-    register_table(con, "read_ags_text", 2, &[], |bind: &Bind| {
+    register_table(con, "read_ags_text", 2, &["xn", "u"], |bind: &Bind| {
         let content = bind.param_str(0)?;
         let group = bind.param_str(1)?.trim().to_uppercase();
+        let typing = read_typing(bind, "read_ags_text")?;
         let parsed = read_ags4_bytes(content.as_bytes())
             .map_err(|e| format!("read_ags_text: input did not parse as AGS4 ({e})"))?;
         let ags = resolve_group(&parsed, &group)?;
         let binding = binding_for(&parsed, &group)?;
-        build_table(ags, &group, &binding)
+        build_table(ags, &group, &binding, typing)
     })
 }
 
@@ -149,7 +167,8 @@ fn resolve_group<'a>(parsed: &'a ParsedAgs4, group: &str) -> Result<&'a AgsGroup
 }
 
 /// Build the typed `(columns, rows)` for one admitted group: `_id`,
-/// `_parent_id`, then one column per heading typed from the file's own TYPE row.
+/// `_parent_id`, then one column per heading typed from the file's own TYPE row
+/// under the read's `typing`.
 /// A [`Binding::Keyed`] group gets each row's deterministic `keychain` ids
 /// precomputed (one SHA-256 each); a [`Binding::Declared`] one mints them from
 /// the KEY tuple its own `DICT` declaration carries — unless that declaration
@@ -160,6 +179,7 @@ fn build_table(
     ags: &AgsGroup,
     group: &str,
     binding: &Binding,
+    typing: ReadTyping,
 ) -> Result<(Vec<(&'static str, ColType)>, Vec<Vec<Cell>>), String> {
     // Schema: the deterministic identity keys first, then one column per heading
     // typed from the file's own TYPE row, then a trailing `_content_hash`.
@@ -179,7 +199,7 @@ fn build_table(
             .cloned()
             .unwrap_or_else(|| "X".to_string());
         let unit = ags.units().get(i).cloned().unwrap_or_default();
-        let kind = Emit::of(&ags_type);
+        let kind = Emit::of(&ags_type, typing);
         columns.push((intern(heading), kind.col_type()));
         plan.push((heading.clone(), ags_type, unit, kind));
     }
@@ -241,7 +261,7 @@ fn build_table(
             // `plan` is built from `headings()` in order, so the plan index IS
             // the column index — positional access, no name lookup per cell.
             for (c, (_heading, ags_type, unit, kind)) in plan.iter().enumerate() {
-                cells.push(cell_for(ags.cell(r, c), ags_type, unit, *kind));
+                cells.push(cell_for(ags.cell(r, c), ags_type, unit, *kind, typing));
             }
             // Trailing `_content_hash` — see the column note above. Built from the
             // file's own UNIT + TYPE rows (per-file canonicalisation), exactly the
