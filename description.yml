@@ -43,7 +43,7 @@ repo:
   # on duckdb-rs 1.5. Move it with every release that ships to both. Since
   # 0.17.0 the engine needs rustc 1.89, so the v1.5 build is requested with
   # extension-ci-tools v2.0-cyanoptera (rustc 1.97.1), as 0.16.0's was.
-  variegata: 3680f943de65439b3b321379ba1d825afa1b53c6
+  variegata: 8728d6ea219bf8f4654804a0155f0fad5b43aba3
 
 docs:
   hello_world: |
