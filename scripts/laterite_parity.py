@@ -10,7 +10,12 @@ functions the two share must agree. This script holds both halves of that:
    version places on it — the authoritative "engine of laterite X".
 2. The answers: load the built extension into python duckdb (as the
    sqllogictest runner does), install `laterite==<pin>` beside it, and compare
-   every shared function on every fixture, failing on any difference.
+   every shared function on every fixture, failing on any difference. The
+   reads run once per entry in READ_OPTIONS (`xn :=` / `u :=`).
+3. The agreement case: laterite's cross-surface `xn_u_awkward` fixture, which
+   Python, Node and the browser build are held to, is fetched at the pinned tag.
+   The copy here must be byte-identical, and both read functions must give its
+   held answer exactly (niko86/laterite#1255).
 
 Differences the two surfaces have ON PURPOSE are listed in BY_DESIGN; known
 divergences awaiting a fix are listed in KNOWN_DIVERGENCES. Each entry is
@@ -30,6 +35,7 @@ import re
 import sys
 import tomllib
 import typing
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from importlib.metadata import version as installed_version
@@ -46,6 +52,17 @@ ENGINE_CRATES = (
 )
 FIXTURE_GLOBS = ("test/sql/*.ags", "tests/fixtures/*.ags", "test/parity/*.ags")
 USER_AGENT = "laterite-duckdb-parity (https://github.com/niko86/laterite-duckdb)"
+
+# The read options every read comparison runs under: the default, then each
+# numeric option alone, so an option that reached the other type's columns
+# shows up as a difference rather than hiding behind its twin.
+READ_OPTIONS: tuple[dict[str, str], ...] = ({}, {"xn": "numeric"}, {"u": "numeric"})
+
+# laterite's cross-surface agreement case for `xn` / `u`, at the pinned tag.
+AGREEMENT_RAW = "https://raw.githubusercontent.com/niko86/laterite/v{pin}/rust-packages/laterite-ags4-xcheck/cases/inputs/{name}"
+AGREEMENT_NAME = "xn_u_awkward.ags"
+AGREEMENT_HELD = "xn_u_awkward.LOCA.numeric.json"
+AGREEMENT_FIXTURE = "test/sql/xn_u_awkward.ags"  # the local copy
 
 # Functions with no laterite counterpart: they emit DDL for DuckDB itself.
 SKIPPED = {
@@ -285,15 +302,21 @@ def file_dict(ags: Any) -> tuple[dict, dict]:
     return parents, statuses
 
 
-def compare_read(run: Run, s: Surfaces, fixture: str, ags: Any, fn: str) -> None:
+def compare_read(
+    run: Run, s: Surfaces, fixture: str, ags: Any, fn: str, options: dict[str, str]
+) -> None:
     run.compared.add(fn)
+    named = "".join(f", {k} := ?" for k in options)
     if fn == "read_ags":
-        call = lambda g: s.rows("SELECT * FROM read_ags(?, ?)", [fixture, g])
+        source = fixture
     else:
-        text = (ROOT / fixture).read_text(encoding="utf-8")
-        call = lambda g: s.rows("SELECT * FROM read_ags_text(?, ?)", [text, g])
+        source = (ROOT / fixture).read_text(encoding="utf-8")
+    call = lambda g: s.rows(
+        f"SELECT * FROM {fn}(?, ?{named})", [source, g, *options.values()]
+    )
+    label = "".join(f" {k}={v}" for k, v in options.items())
     for g in ags.groups:
-        where = f"{fixture} {g}"
+        where = f"{fixture} {g}{label}"
         cols, types, rows = call(g)
         df = ags.table(g, keys=True)
         if cols != df.columns:
@@ -533,6 +556,49 @@ def compare_rules(run: Run, s: Surfaces) -> None:
                 run.diff("ags_rules", f"rule {w['rule']}", name, ev, lv)
 
 
+def fetch_text(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read()
+    except urllib.error.URLError as e:
+        raise Fail(f"cannot fetch the agreement case from {url} ({e})") from e
+
+
+def check_agreement_case(run: Run, s: Surfaces, pin: str) -> int:
+    """laterite's `xn_u_awkward` case: the copy here is the upstream file, and
+    both read functions give the answer every other surface is held to. Floats
+    compare by repr, so a sign (`-0`) counts. Returns the rows checked."""
+    name = AGREEMENT_NAME
+    local = (ROOT / AGREEMENT_FIXTURE).read_bytes()
+    upstream = fetch_text(AGREEMENT_RAW.format(pin=pin, name=name))
+    if local != upstream:
+        run.diffs.append(
+            f"agreement case: {AGREEMENT_FIXTURE} differs from laterite v{pin}'s {name}; "
+            "copy the upstream file again"
+        )
+        return 0
+    held = json.loads(fetch_text(AGREEMENT_RAW.format(pin=pin, name=AGREEMENT_HELD)))
+    cols = list(held[0])
+    want = [repr(tuple(r[c] for c in cols)) for r in held]
+    text = local.decode("utf-8")
+    sel = ", ".join(cols)
+    for fn, source in (("read_ags", AGREEMENT_FIXTURE), ("read_ags_text", text)):
+        _, _, rows = s.rows(
+            f"SELECT {sel} FROM {fn}(?, 'LOCA', xn := 'numeric', u := 'numeric') "
+            "ORDER BY LOCA_ID",
+            [source],
+        )
+        got = [repr(r) for r in rows]
+        if got != want:
+            for n, (g, w) in enumerate(zip(got, want)):
+                if g != w:
+                    run.diff(fn, f"agreement {name} LOCA", f"row {n}", g, w)
+            if len(got) != len(want):
+                run.diff(fn, f"agreement {name} LOCA", "row count", len(got), len(want))
+    return len(held)
+
+
 # --------------------------------------------------------------------------
 
 
@@ -577,10 +643,17 @@ def main() -> int:
     run = Run()
     for fx in fixtures:
         ags = laterite.read(path=ROOT / fx, keys=True, content_hash=True)
-        compare_read(run, s, fx, ags, "read_ags")
-        compare_read(run, s, fx, ags, "read_ags_text")
+        for options in READ_OPTIONS:
+            read = (
+                laterite.read(path=ROOT / fx, keys=True, content_hash=True, **options)
+                if options
+                else ags
+            )
+            compare_read(run, s, fx, read, "read_ags", options)
+            compare_read(run, s, fx, read, "read_ags_text", options)
         compare_groups(run, s, fx, ags)
         compare_headings(run, s, fx, ags)
+    n_agreement = check_agreement_case(run, s, pin)
     n_editions = compare_dictionary(run, s)
     compare_relationships(run, s)
     compare_rules(run, s)
@@ -612,7 +685,8 @@ def main() -> int:
         f"({', '.join(sorted(run.compared))}), {len(SKIPPED)} skipped with no laterite "
         f"counterpart ({', '.join(SKIPPED)}), {len(BY_DESIGN)} by-design exclusions and "
         f"{len(KNOWN_DIVERGENCES)} known divergences applied, {len(fixtures)} fixtures "
-        f"checked, {n_editions} dictionary editions, {len(run.diffs)} differences"
+        f"checked under {len(READ_OPTIONS)} read options, {n_agreement} agreement-case "
+        f"rows held, {n_editions} dictionary editions, {len(run.diffs)} differences"
     )
     return 1 if run.diffs else 0
 

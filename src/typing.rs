@@ -12,10 +12,15 @@
 //! string. Native TIMESTAMP/DATE/TIME typing is a deliberate follow-up — the
 //! canonical-string → epoch-unit conversion is deferred so the flagship
 //! (born-typed numerics) stays unambiguous.
+//!
+//! Both functions take the read's [`ReadTyping`] (`xn :=` / `u :=`), the
+//! engine's one XN/U conversion, so a column the file declares `XN` or `U`
+//! reads as `DOUBLE` exactly where Python, Node and the browser build read it
+//! as a number (niko86/laterite#1255). Which columns it reaches, and what each
+//! cell becomes, are the engine's answers, never re-derived here.
 
 use laterite_ags4_types::{
-    CanonicalType, canonical_type, is_time_of_day_unit, parse_datetime_for_unit, parse_time,
-    parse_value,
+    CanonicalType, ReadTyping, is_time_of_day_unit, parse_datetime_for_unit, parse_time,
 };
 
 use super::ffi_table::{Cell, ColType};
@@ -30,10 +35,11 @@ pub enum Emit {
 }
 
 impl Emit {
-    /// The emit kind for an AGS type code. Temporal, string, enum, and unknown
-    /// codes all land on VARCHAR (see the module note on temporal).
-    pub fn of(ags_type: &str) -> Self {
-        match canonical_type(ags_type) {
+    /// The emit kind for an AGS type code under the read's typing. Temporal,
+    /// string, enum, and unknown codes all land on VARCHAR (see the module note
+    /// on temporal); an `XN` / `U` column the typing converts is DOUBLE.
+    pub fn of(ags_type: &str, typing: ReadTyping) -> Self {
+        match typing.canonical_type(ags_type) {
             Some(CanonicalType::Decimal) => Emit::Double,
             Some(CanonicalType::Integer) => Emit::BigInt,
             Some(CanonicalType::Bool) => Emit::Bool,
@@ -53,7 +59,7 @@ impl Emit {
 }
 
 /// Type one raw AGS cell as a [`Cell`] under `kind`. The raw string is routed
-/// through `parse_value` (the shared authority), then mapped to the physical
+/// through `typing.parse_value` (the shared authority), then mapped to the physical
 /// variant `kind` declared. A JSON-null (whatever `parse_value` deemed
 /// empty/unparseable) becomes `Cell::Null` — the born-typed behaviour
 /// `laterite.read` gives (a non-conforming numeric cell is NULL, never an
@@ -68,8 +74,14 @@ impl Emit {
 /// `parse_datetime_for_unit`: a year or month UNIT (`yyyy`, `yyyy-mm`) reads
 /// its value as the period's first instant and rejects a value of any other
 /// precision; the rest parse exactly as `parse_value` would.
-pub fn cell_for(raw: Option<&str>, ags_type: &str, unit: &str, kind: Emit) -> Cell {
-    if canonical_type(ags_type) == Some(CanonicalType::Datetime) {
+pub fn cell_for(
+    raw: Option<&str>,
+    ags_type: &str,
+    unit: &str,
+    kind: Emit,
+    typing: ReadTyping,
+) -> Cell {
+    if typing.canonical_type(ags_type) == Some(CanonicalType::Datetime) {
         if is_time_of_day_unit(unit) {
             return raw.and_then(parse_time).map_or(Cell::Null, |t| {
                 Cell::Str(t.format("%H:%M:%S%.f").to_string())
@@ -83,7 +95,7 @@ pub fn cell_for(raw: Option<&str>, ags_type: &str, unit: &str, kind: Emit) -> Ce
                 Cell::Str(dt.format("%Y-%m-%d %H:%M:%S%.f").to_string())
             });
     }
-    let value = parse_value(raw, ags_type);
+    let value = typing.parse_value(raw, ags_type);
     if value.is_null() {
         return Cell::Null;
     }

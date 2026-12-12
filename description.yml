@@ -1,7 +1,7 @@
 extension:
   name: laterite_ags4
   description: Read AGS4 geotechnical data files as typed, UUID-keyed tables directly from SQL — born-typed columns, deterministic content-addressed keys that join across groups by construction, and an embedded AGS dictionary. A read-only SQL surface. Local, http(s):// and s3:// (with httpfs).
-  version: 0.18.0
+  version: 0.19.0
   language: Rust
   build: cargo
   license: MIT
@@ -99,6 +99,9 @@ docs:
     `NULL`, never an error (the born-typed behaviour). Optional arguments are **named**
     (`edition := '4.2'`, `encoding := 'windows-1252'`), the rest positional. The path verbs
     take an `encoding` named param (e.g. `encoding := 'windows-1252'`) for non-UTF-8
-    sources; the `_text` variant is UTF-8 (its input is already a `VARCHAR`). This is a
+    sources; the `_text` variant is UTF-8 (its input is already a `VARCHAR`). Both readers
+    take `xn := 'numeric'` and `u := 'numeric'`, which read the columns the file's `TYPE`
+    row declares `XN` or `U` as `DOUBLE` (a value that is not a number, such as `NP` or
+    `<5`, becomes `NULL`); the default, `'string'`, keeps the text as written. This is a
     **read-only SQL surface** — validation, certification and repair stay in the `lat`
     CLI / the `laterite` library.

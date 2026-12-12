@@ -426,3 +426,148 @@ WHERE "group" = 'XDTU' AND heading IN ('XDTU_YR', 'XDTU_YM') ORDER BY ordinal;
 ----
 XDTU_YR	TIMESTAMP
 XDTU_YM	TIMESTAMP
+
+# ---- xn := / u := : XN and U columns as numbers (niko86/laterite#1255) ----
+# xn_u_awkward.ags is laterite's own cross-surface agreement fixture, copied
+# byte for byte (scripts/laterite_parity.py holds the copy to the upstream file
+# and its held answer). The default reads both columns as the text written.
+query TT
+SELECT typeof(LOCA_XNV), typeof(LOCA_UV)
+FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA') LIMIT 1;
+----
+VARCHAR	VARCHAR
+
+query TTT
+SELECT LOCA_ID, LOCA_XNV, LOCA_UV
+FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA') WHERE LOCA_ID IN ('R01', 'R03', 'R08');
+----
+R01	12.50	12.50
+R03	<5	<5
+R08	7.5	7.5
+
+# Each option reaches only the columns its own TYPE names.
+query TT
+SELECT typeof(LOCA_XNV), typeof(LOCA_UV)
+FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', xn := 'numeric') LIMIT 1;
+----
+DOUBLE	VARCHAR
+
+query TT
+SELECT typeof(LOCA_XNV), typeof(LOCA_UV)
+FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', u := 'numeric') LIMIT 1;
+----
+VARCHAR	DOUBLE
+
+query TT
+SELECT typeof(LOCA_XNV), typeof(LOCA_UV)
+FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', xn := 'string', u := 'string') LIMIT 1;
+----
+VARCHAR	VARCHAR
+
+# The awkward values: a qualifier, nan, inf, a digit separator and a doubled
+# sign are NULL; a leading +, padding, an exponent and -0 read as numbers.
+query TRR
+SELECT LOCA_ID, LOCA_XNV, LOCA_UV
+FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', xn := 'numeric', u := 'numeric')
+ORDER BY LOCA_ID;
+----
+R01	12.5	12.5
+R02	NULL	NULL
+R03	NULL	NULL
+R04	NULL	NULL
+R05	NULL	NULL
+R06	NULL	NULL
+R07	5.0	5.0
+R08	7.5	7.5
+R09	100000.0	100000.0
+R10	-0.0	-0.0
+R11	NULL	NULL
+R12	NULL	NULL
+R13	NULL	NULL
+R14	NULL	NULL
+R15	NULL	NULL
+
+# read_ags_text takes the same options and gives the same answer.
+statement ok
+SET VARIABLE xn_u_awkward = (SELECT content FROM read_text('test/sql/xn_u_awkward.ags'));
+
+query I
+SELECT count(*) FROM (
+  SELECT LOCA_ID, LOCA_XNV, LOCA_UV
+  FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', xn := 'numeric', u := 'numeric')
+  EXCEPT
+  SELECT LOCA_ID, LOCA_XNV, LOCA_UV
+  FROM read_ags_text(
+    getvariable('xn_u_awkward'), 'LOCA',
+    xn := 'numeric', u := 'numeric')
+);
+----
+0
+
+query TT
+SELECT typeof(LOCA_XNV), typeof(LOCA_UV)
+FROM read_ags_text(
+  getvariable('xn_u_awkward'), 'LOCA',
+  xn := 'numeric', u := 'numeric') LIMIT 1;
+----
+DOUBLE	DOUBLE
+
+# The options change the typed columns only: the keys and the content hash are
+# minted from the text, so they are the same in every mode.
+query I
+SELECT count(*) FROM (
+  SELECT _id, _parent_id, _content_hash FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA')
+  EXCEPT
+  SELECT _id, _parent_id, _content_hash
+  FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', xn := 'numeric', u := 'numeric')
+);
+----
+0
+
+# They combine with encoding :=.
+query R
+SELECT LOCA_XNV FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA',
+  encoding := 'windows-1252', xn := 'numeric') WHERE LOCA_ID = 'R07';
+----
+5.0
+
+# The TYPE row alone decides. A blank TYPE cell reads as text, and so does a
+# heading the dictionary types XN (FRAC_FI) when the file declares it X.
+query TT
+SELECT typeof(LOCA_XNV), LOCA_XNV FROM read_ags_text(
+  E'"GROUP","LOCA"\r\n"HEADING","LOCA_ID","LOCA_XNV"\r\n"UNIT","",""\r\n"TYPE","ID",""\r\n"DATA","R1","5"\r\n',
+  'LOCA', xn := 'numeric', u := 'numeric');
+----
+VARCHAR	5
+
+query TT
+SELECT typeof(FRAC_FI), FRAC_FI FROM read_ags_text(
+  E'"GROUP","FRAC"\r\n"HEADING","LOCA_ID","FRAC_FI"\r\n"UNIT","",""\r\n"TYPE","ID","X"\r\n"DATA","R1","5"\r\n',
+  'FRAC', xn := 'numeric');
+----
+VARCHAR	5
+
+# A NULL or blank value means the option was not given. (A NULL named value
+# used to abort the host process; encoding := NULL shares the fix.)
+query TT
+SELECT typeof(LOCA_XNV), typeof(LOCA_UV)
+FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', xn := NULL, u := '') LIMIT 1;
+----
+VARCHAR	VARCHAR
+
+query I
+SELECT count(*) FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', encoding := NULL);
+----
+15
+
+# Anything but 'string' or 'numeric' is refused, naming the option.
+statement error
+SELECT * FROM read_ags('test/sql/xn_u_awkward.ags', 'LOCA', xn := 'float');
+----
+xn must be "string" or "numeric" (got "float")
+
+statement error
+SELECT * FROM read_ags_text(
+  getvariable('xn_u_awkward'), 'LOCA', u := 'Numeric');
+----
+u must be "string" or "numeric" (got "Numeric")

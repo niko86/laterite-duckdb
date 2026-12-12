@@ -102,15 +102,23 @@ impl Bind {
         }
     }
 
-    /// Read an optional named `VARCHAR` parameter (`name := value`). Absent or
-    /// blank → `None`. Unused by `ags_groups` (no named params) but part of the
-    /// harness for the functions that take `edition` / `encoding`.
+    /// Read an optional named `VARCHAR` parameter (`name := value`). Absent,
+    /// SQL NULL or blank → `None`. Unused by `ags_groups` (no named params) but
+    /// part of the harness for the functions that take `edition` / `encoding` /
+    /// `xn` / `u`.
     #[allow(dead_code)]
     pub fn named_str(&self, name: &str) -> Option<String> {
         let cname = CString::new(name).ok()?;
         unsafe {
             let mut val = ffi::duckdb_bind_get_named_parameter(self.info, cname.as_ptr());
             if val.is_null() {
+                return None;
+            }
+            // `name := NULL` binds a NULL value, and `duckdb_get_varchar` on one
+            // throws a C++ exception that unwinds into this `extern "C"` bind
+            // and aborts the host process. A NULL means "not given".
+            if ffi::duckdb_is_null_value(val) {
+                ffi::duckdb_destroy_value(&mut val);
                 return None;
             }
             let s = value_to_string(val);

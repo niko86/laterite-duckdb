@@ -16,7 +16,7 @@
 # `extension-ci-tools`; the laterite submodule is gone.
 [package]
 name = "laterite-duckdb"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2024"
 rust-version = "1.89"      # laterite's engine crates need 1.89 (duckdb-rs
                            # 1.10506.0 alone needs 1.85.1). The v1.5 pipeline's
@@ -76,20 +76,22 @@ path = "src/wasm_lib.rs"
 # `effective_dict` re-export, `group_row_ids_effective` — #41,
 # niko86/laterite#815) rides along.
 #
-# core 0.19.0 / types 0.16.0 / reference 0.18.1 move as ONE set, the engine of
-# laterite 0.18.0: core 0.19.0 requires types ^0.16, reference ^0.18 and parse
-# ^0.16, and reference 0.18.1 requires types ^0.16, so moving any floor alone
-# resolves a second copy of a leaf — the split the one-copy CI gate refuses, and
-# why per-crate update PRs cannot merge singly.
-laterite-ags4-core = { version = "0.19.0", default-features = false }
-laterite-ags4-types = "0.16.0"
+# core 0.21.0 / types 0.18.0 / reference 0.20.0 move as ONE set, the engine of
+# laterite 0.19.0: core 0.21.0 requires types ^0.18, reference ^0.20 and parse
+# ^0.18, and reference 0.20.0 requires types ^0.18 and parse ^0.18, so moving any
+# floor alone resolves a second copy of a leaf — the split the one-copy CI gate
+# refuses, and why per-crate update PRs cannot merge singly. The set carries
+# types' `ReadTyping` (new in 0.17), the shared XN/U conversion `xn :=` / `u :=`
+# call (niko86/laterite#1255).
+laterite-ags4-core = { version = "0.21.0", default-features = false }
+laterite-ags4-types = "0.18.0"
 # The reference-data leaf (dictionary registry + rules-catalogue metadata),
 # not the full validator: this reader only needs Dictionary / DictVersion /
 # rule_metadata_json — all reference data, zero rule-engine — so depending on
 # the leaf drops the validator's ~8.8k-line numbered-rules engine from the build.
 # Held level with core's own reference minor so the workspace resolves ONE copy
 # (a split would compile two dictionaries into the binary).
-laterite-ags4-reference = "0.18.1"
+laterite-ags4-reference = "0.20.0"
 serde_json = "1"
 # WHATWG-label byte→text decoding for the `encoding` named param on read_ags /
 # validate_ags (#294 #12). Already transitive via laterite-ags4-parse; direct so
@@ -110,12 +112,22 @@ duckdb = { version = "1.10506.0", features = ["loadable-extension", "vtab"] }
 # FFI is concentrated in src/ffi_table.rs + src/source.rs.
 libduckdb-sys = { version = "1.10506.0", features = ["loadable-extension"] }
 
-[dev-dependencies]
 # In-process E2E host: LOAD the built .duckdb_extension into a bundled DuckDB.
 # `bundled` compiles DuckDB from source and statically links it — dev/test only,
 # NEVER on the shipped extension (that stays loadable, resolving the host's C API).
 # libduckdb-sys' loadable vs bundled builds can't share target/, so CI builds the
 # loadable artifact + freezes it, THEN runs the bundled-host e2e (one rebuild).
+#
+# Native targets only. Cargo gives EXAMPLES their dev-dependencies, and the wasm
+# artifact IS an example (`cargo build --example laterite_ags4`), so an
+# unconditional dev-dep turns `bundled` on in the shipped wasm build and compiles
+# DuckDB's C++ into it. On this line that archive is dead weight the link never
+# pulls; on the 2.0 line, libduckdb-sys 1.20000.1+ keeps a `#[used]` reference
+# to `duckdb_register_static_extensions` under `bundled`, which drags that non-PIC
+# C++ into the emcc SIDE_MODULE link and fails it ("recompile with -fPIC").
+# Resolver 2 ignores the features of a target-specific dependency when building
+# another target, so wasm never sees `bundled`.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 duckdb = { version = "1.10506.0", features = ["bundled"] }
 
 # Release profile mirrors the community-extension build (small, fast cdylib).
