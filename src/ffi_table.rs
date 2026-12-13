@@ -96,6 +96,14 @@ impl Bind {
             if val.is_null() {
                 return Err(format!("missing positional parameter {index}"));
             }
+            // Reading a SQL NULL as text throws a C++ exception that unwinds
+            // into this `extern "C"` bind and aborts the host process (#90).
+            // Every positional argument of every function comes through here,
+            // so refusing it here covers them all. Counted from 1, as written.
+            if ffi::duckdb_is_null_value(val) {
+                ffi::duckdb_destroy_value(&mut val);
+                return Err(format!("argument {} is NULL", index + 1));
+            }
             let s = value_to_string(val);
             ffi::duckdb_destroy_value(&mut val);
             s.ok_or_else(|| format!("positional parameter {index} is not a string"))
