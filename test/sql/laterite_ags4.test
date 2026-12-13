@@ -571,3 +571,54 @@ SELECT * FROM read_ags_text(
   getvariable('xn_u_awkward'), 'LOCA', u := 'Numeric');
 ----
 u must be "string" or "numeric" (got "Numeric")
+
+# ---- a NULL positional argument is refused, not a crash (#90) ----
+# Reading a NULL as text threw a C++ exception that unwound through the
+# extern "C" bind and aborted the host process. Every positional argument of
+# every function is read through one door, so each shape is held here.
+
+statement error
+SELECT * FROM read_ags(NULL, 'LOCA');
+----
+argument 1 is NULL
+
+statement error
+SELECT * FROM read_ags('test/sql/mini.ags', NULL);
+----
+argument 2 is NULL
+
+statement error
+SELECT * FROM read_ags_text(NULL, 'LOCA');
+----
+argument 1 is NULL
+
+statement error
+SELECT * FROM read_ags_text(getvariable('xn_u_awkward'), NULL);
+----
+argument 2 is NULL
+
+statement error
+SELECT * FROM ags_groups(NULL);
+----
+argument 1 is NULL
+
+statement error
+SELECT * FROM ags_headings(NULL);
+----
+argument 1 is NULL
+
+statement error
+SELECT * FROM load_ags(NULL);
+----
+argument 1 is NULL
+
+statement error
+SELECT * FROM to_duckdb('test/sql/mini.ags', NULL);
+----
+argument 2 is NULL
+
+# The process is still up.
+query I
+SELECT count(*) FROM ags_groups('test/sql/mini.ags');
+----
+3
