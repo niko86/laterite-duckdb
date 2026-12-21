@@ -80,8 +80,8 @@ path = "src/wasm_lib.rs"
 # refuses, and why per-crate update PRs cannot merge singly. The set carries
 # types' `ReadTyping` (new in 0.17), the shared XN/U conversion `xn :=` / `u :=`
 # call (niko86/laterite#1255).
-laterite-ags4-core = { version = "0.21.0", default-features = false }
-laterite-ags4-types = "0.18.0"
+laterite-ags4-core = { version = "0.22.0", default-features = false }
+laterite-ags4-types = "0.19.1"
 # The reference-data leaf (dictionary registry + rules-catalogue metadata),
 # not the full validator: this reader only needs Dictionary / DictVersion /
 # rule_metadata_json — all reference data, zero rule-engine — so depending on
