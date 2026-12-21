@@ -743,9 +743,9 @@ dependencies = [
 
 [[package]]
 name = "laterite-ags4-core"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03bcff8e947cada915187c08ae6d482ed8e68660892822c1ffd47115966652c0"
+checksum = "250a65e8ce2a10275f9d13aa74c3c07bdaaded03a92569139b203d0cb7ab6d02"
 dependencies = [
  "laterite-ags4-parse",
  "laterite-ags4-reference",
@@ -769,9 +769,9 @@ dependencies = [
 
 [[package]]
 name = "laterite-ags4-reference"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bc13fb154d1334f39fe42a32f1b052f874520e766ff778845c4d96835d274d6"
+checksum = "f058b6b3a92690d6ecb8f5e3b976971bac98b34fe1f34871faea9a5f816923e7"
 dependencies = [
  "encoding_rs",
  "laterite-ags4-parse",
@@ -786,9 +786,9 @@ dependencies = [
 
 [[package]]
 name = "laterite-ags4-types"
-version = "0.18.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f2fc72e4898d83e4856f73302ae9c1938f6378cd4332d5cc0a0316a3e6d5093"
+checksum = "bb0030792858b5cd50d50cc00656ac57fa8a9b517d53f0bd8fa73444a950f665"
 dependencies = [
  "chrono",
  "serde",
